@@ -76,6 +76,25 @@ class Parser:
     def store(self, values, option, value):
         values[option.key] = value
 
+    def read_cluster(self, values, letters, args):
+        """Read the short options in one argument, such as `ab` from `-ab`.
+
+        The first option that takes a value ends the cluster: its value is the
+        rest of the argument, or the next one, taken from `args`, if none is left.
+        """
+        for index, letter in enumerate(letters, 1):
+            option = self.find_short(letter)
+            if not option.value:
+                self.store(values, option, True)
+                continue
+            text = letters[index:]
+            if not text:
+                if not args:
+                    raise OptionError("option -%s needs a value" % option.short)
+                text = args.pop(0)
+            self.store(values, option, text)
+            return
+
     def parse(self, argv):
         """Read `argv` (without the program name).
 
@@ -105,15 +124,7 @@ class Parser:
                     text = args.pop(0)
                 self.store(values, option, text)
             elif arg.startswith("-") and len(arg) > 1:
-                if len(arg) > 2:
-                    raise OptionError("unknown option: %s" % arg)
-                option = self.find_short(arg[1])
-                if not option.value:
-                    self.store(values, option, True)
-                    continue
-                if not args:
-                    raise OptionError("option -%s needs a value" % option.short)
-                self.store(values, option, args.pop(0))
+                self.read_cluster(values, arg[1:], args)
             else:
                 rest.append(arg)
         return values, rest
