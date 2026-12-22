@@ -105,15 +105,32 @@ class Parser:
                     text = args.pop(0)
                 self.store(values, option, text)
             elif arg.startswith("-") and len(arg) > 1:
-                if len(arg) > 2:
-                    raise OptionError("unknown option: %s" % arg)
-                option = self.find_short(arg[1])
-                if not option.value:
-                    self.store(values, option, True)
+                if len(arg) == 2:
+                    option = self.find_short(arg[1])
+                    if not option.value:
+                        self.store(values, option, True)
+                        continue
+                    if not args:
+                        raise OptionError("option -%s needs a value" % option.short)
+                    self.store(values, option, args.pop(0))
                     continue
-                if not args:
-                    raise OptionError("option -%s needs a value" % option.short)
-                self.store(values, option, args.pop(0))
+                # A cluster: one dash followed by two or more letters, read
+                # left to right until a value option takes the rest.
+                letters = arg[1:]
+                index = 0
+                while index < len(letters):
+                    option = self.find_short(letters[index])
+                    if not option.value:
+                        self.store(values, option, True)
+                        index += 1
+                        continue
+                    text = letters[index + 1:]
+                    if not text:
+                        if not args:
+                            raise OptionError("option -%s needs a value" % option.short)
+                        text = args.pop(0)
+                    self.store(values, option, text)
+                    break
             else:
                 rest.append(arg)
         return values, rest
