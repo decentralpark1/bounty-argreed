@@ -8,16 +8,19 @@ class OptionError(Exception):
 class Option:
     """One option. A flag is on or off; a value option takes one argument."""
 
-    def __init__(self, name, short=None, value=False, default=None, help=""):
+    def __init__(self, name, short=None, value=False, default=None, help="", type=None):
         if not name or name.startswith("-") or any(char in name for char in "= \t"):
             raise OptionError("invalid option name: %r" % (name,))
         if short is not None and (len(short) != 1 or short in "-= "):
             raise OptionError("invalid short name: %r" % (short,))
+        if type is not None and not value:
+            raise OptionError("option --%s: type is not allowed on a flag" % name)
         self.name = name
         self.short = short
         self.value = value
         self.default = default if value else bool(default)
         self.help = help
+        self.type = type
 
     @property
     def key(self):
@@ -73,6 +76,15 @@ class Parser:
         """The value of every option before the command line is read."""
         return {option.key: option.default for option in self.options}
 
+    def convert(self, option, text):
+        """Pass `text` through the option's type callable, if any."""
+        if option.type is None:
+            return text
+        try:
+            return option.type(text)
+        except ValueError:
+            raise OptionError("option --%s: invalid value %r" % (option.name, text))
+
     def store(self, values, option, value):
         values[option.key] = value
 
@@ -103,7 +115,7 @@ class Parser:
                     if not args:
                         raise OptionError("option --%s needs a value" % option.name)
                     text = args.pop(0)
-                self.store(values, option, text)
+                self.store(values, option, self.convert(option, text))
             elif arg.startswith("-") and len(arg) > 1:
                 if len(arg) > 2:
                     raise OptionError("unknown option: %s" % arg)
@@ -113,7 +125,7 @@ class Parser:
                     continue
                 if not args:
                     raise OptionError("option -%s needs a value" % option.short)
-                self.store(values, option, args.pop(0))
+                self.store(values, option, self.convert(option, args.pop(0)))
             else:
                 rest.append(arg)
         return values, rest
