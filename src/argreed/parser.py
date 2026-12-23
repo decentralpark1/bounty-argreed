@@ -10,7 +10,7 @@ class Option:
 
     def __init__(self, name, short=None, value=False, default=None, help=""):
         if not name or name.startswith("-") or any(char in name for char in "= \t"):
-            raise OptionError("invalid option name: %r" % (name,))
+            raiseOptionError("invalid option name: %r" % (name,))
         if short is not None and (len(short) != 1 or short in "-= "):
             raise OptionError("invalid short name: %r" % (short,))
         self.name = name
@@ -105,15 +105,15 @@ class Parser:
                     text = args.pop(0)
                 self.store(values, option, text)
             elif arg.startswith("-") and len(arg) > 1:
-                if len(arg) > 2:
-                    raise OptionError("unknown option: %s" % arg)
+                if len(arg) > 2 and not self.find_short(arg[1]).value:
+                    args[:0] = ["-" + arg[1], "-" + arg[2:]]; continue
                 option = self.find_short(arg[1])
-                if not option.value:
-                    self.store(values, option, True)
-                    continue
-                if not args:
+                if not option.value: self.store(values, option, True); continue
+                if len(arg) > 2:
+                    self.store(values, option, arg[2:])
+                elif not args:
                     raise OptionError("option -%s needs a value" % option.short)
-                self.store(values, option, args.pop(0))
+                else: self.store(values, option, args.pop(0))
             else:
                 rest.append(arg)
         return values, rest
