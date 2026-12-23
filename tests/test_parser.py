@@ -121,6 +121,31 @@ class Parsing(unittest.TestCase):
         make().parse(argv)
         self.assertEqual(argv, ["-v", "x"])
 
+    def test_flags_together(self):
+        parser = make()
+        parser.add_option("all", "a")
+        values, _ = parser.parse(["-va"])
+        self.assertIs(values["verbose"], True)
+        self.assertIs(values["all"], True)
+
+    def test_value_in_a_cluster(self):
+        for argv in (["-vofile"], ["-vo", "file"]):
+            values, rest = make().parse(argv)
+            self.assertIs(values["verbose"], True)
+            self.assertEqual(values["output"], "file")
+            self.assertEqual(rest, [])
+
+    def test_rest_of_a_cluster_is_the_value(self):
+        values, _ = make().parse(["-ov=x"])
+        self.assertEqual(values["output"], "v=x")
+        self.assertIs(values["verbose"], False)
+
+    def test_cluster_errors(self):
+        for argv, message in ((["-vx"], "unknown option: -x"), (["-vo"], "option -o needs a value")):
+            with self.assertRaises(OptionError) as caught:
+                make().parse(argv)
+            self.assertEqual(str(caught.exception), message)
+
 
 class Usage(unittest.TestCase):
     def test_usage_text(self):
