@@ -106,7 +106,13 @@ class Parser:
                 self.store(values, option, text)
             elif arg.startswith("-") and len(arg) > 1:
                 if len(arg) > 2:
-                    raise OptionError("unknown option: %s" % arg)
+                    option = self.find_short(arg[1])
+                    if not option.value:
+                         self.store(values, option, True)
+                         args.insert(0, "-" + arg[2:])
+                    else:
+                         self.store(values, option, arg[2:])
+                    continue
                 option = self.find_short(arg[1])
                 if not option.value:
                     self.store(values, option, True)
