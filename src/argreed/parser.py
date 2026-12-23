@@ -10,7 +10,7 @@ class Option:
 
     def __init__(self, name, short=None, value=False, default=None, help=""):
         if not name or name.startswith("-") or any(char in name for char in "= \t"):
-            raise  OptionError("invalid option name: %r" % (name,))
+            raise OptionError("invalid option name: %r" % (name,))
         if short is not None and (len(short) != 1 or short in "-= "):
             raise OptionError("invalid short name: %r" % (short,))
         self.name = name
