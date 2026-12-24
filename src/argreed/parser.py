@@ -1,5 +1,7 @@
 """Read command-line options: flags, options that take a value, and the arguments left over."""
 
+import os
+
 
 class OptionError(Exception):
     """An option that cannot be defined, or a command line that cannot be read."""
@@ -8,7 +10,7 @@ class OptionError(Exception):
 class Option:
     """One option. A flag is on or off; a value option takes one argument."""
 
-    def __init__(self, name, short=None, value=False, default=None, help=""):
+    def __init__(self, name, short=None, value=False, default=None, help="", env=None):
         if not name or name.startswith("-") or any(char in name for char in "= \t"):
             raise OptionError("invalid option name: %r" % (name,))
         if short is not None and (len(short) != 1 or short in "-= "):
@@ -18,6 +20,7 @@ class Option:
         self.value = value
         self.default = default if value else bool(default)
         self.help = help
+        self.env = env
 
     @property
     def key(self):
@@ -41,9 +44,10 @@ class Option:
 class Parser:
     """A set of options, and the code that reads a command line against them."""
 
-    def __init__(self, prog, description=""):
+    def __init__(self, prog, description="", environ=None):
         self.prog = prog
         self.description = description
+        self.environ = environ
         self.options = []
 
     def add_option(self, name, short=None, **settings):
@@ -84,6 +88,7 @@ class Parser:
         line that cannot be read.
         """
         values = self.defaults()
+        seen = set()
         rest = []
         args = list(argv)
         while args:
@@ -98,24 +103,49 @@ class Parser:
                     if equals:
                         raise OptionError("option --%s takes no value" % option.name)
                     self.store(values, option, True)
+                    seen.add(option.key)
                     continue
                 if not equals:
                     if not args:
                         raise OptionError("option --%s needs a value" % option.name)
                     text = args.pop(0)
                 self.store(values, option, text)
+                seen.add(option.key)
             elif arg.startswith("-") and len(arg) > 1:
                 if len(arg) > 2:
                     raise OptionError("unknown option: %s" % arg)
                 option = self.find_short(arg[1])
                 if not option.value:
                     self.store(values, option, True)
+                    seen.add(option.key)
                     continue
                 if not args:
                     raise OptionError("option -%s needs a value" % option.short)
                 self.store(values, option, args.pop(0))
+                seen.add(option.key)
             else:
                 rest.append(arg)
+        # Read the mapping now so a supplied mapping is used as-is and os.environ
+        # reflects changes made between parse calls. Command-line values win.
+        environ = os.environ if self.environ is None else self.environ
+        for option in self.options:
+            if option.env is None or option.key in seen:
+                continue
+            text = environ.get(option.env)
+            if text is None or text == "":
+                continue
+            if option.value:
+                values[option.key] = text
+            else:
+                word = text.strip().lower()
+                if word in ("1", "true", "yes", "on"):
+                    values[option.key] = True
+                elif word in ("0", "false", "no", "off"):
+                    values[option.key] = False
+                else:
+                    raise OptionError(
+                        "environment variable %s: invalid value %r" % (option.env, text)
+                    )
         return values, rest
 
     def usage(self):
@@ -127,5 +157,8 @@ class Parser:
             width = max(len(option.spelling()) for option in self.options)
             lines += ["", "options:"]
             for option in self.options:
-                lines.append(("  %-*s  %s" % (width, option.spelling(), option.help)).rstrip())
+                help_text = option.help
+                if option.env is not None:
+                    help_text = (help_text + " " if help_text else "") + "[env: %s]" % option.env
+                lines.append(("  %-*s  %s" % (width, option.spelling(), help_text)).rstrip())
         return "\n".join(lines) + "\n"
