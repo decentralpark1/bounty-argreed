@@ -76,12 +76,39 @@ class Parser:
     def store(self, values, option, value):
         values[option.key] = value
 
+    def read_cluster(self, arg, args):
+        """Read a single-dash argument such as `-v`, `-xvf` or `-vofile`, letter by letter.
+
+        Returns the `(option, value)` pairs it sets, in order. A value option
+        ends the cluster: the rest of `arg` is its value, or, when nothing is
+        left, the next argument, taken from `args`. Every letter is checked
+        before anything is returned, so a cluster with an error sets nothing.
+        """
+        found = []
+        for position in range(1, len(arg)):
+            option = self.find_short(arg[position])
+            if not option.value:
+                found.append((option, True))
+                continue
+            text = arg[position + 1:]
+            if not text:
+                if not args:
+                    raise OptionError("option -%s needs a value" % option.short)
+                text = args.pop(0)
+            found.append((option, text))
+            break
+        return found
+
     def parse(self, argv):
         """Read `argv` (without the program name).
 
         Returns `(values, rest)`: a dict with one entry per option, and the list
         of arguments that are not options. Raises OptionError for a command
         line that cannot be read.
+
+        Short options may be written together: `-xvf` is `-x -v -f`. A letter
+        that takes a value ends the cluster, and the characters after it are
+        the value (`-oout.txt`); with none after it, the next argument is.
         """
         values = self.defaults()
         rest = []
@@ -105,15 +132,8 @@ class Parser:
                     text = args.pop(0)
                 self.store(values, option, text)
             elif arg.startswith("-") and len(arg) > 1:
-                if len(arg) > 2:
-                    raise OptionError("unknown option: %s" % arg)
-                option = self.find_short(arg[1])
-                if not option.value:
-                    self.store(values, option, True)
-                    continue
-                if not args:
-                    raise OptionError("option -%s needs a value" % option.short)
-                self.store(values, option, args.pop(0))
+                for option, value in self.read_cluster(arg, args):
+                    self.store(values, option, value)
             else:
                 rest.append(arg)
         return values, rest
