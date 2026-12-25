@@ -9,7 +9,7 @@ class Option:
     """One option. A flag is on or off; a value option takes one argument."""
 
     def __init__(self, name, short=None, value=False, default=None, help=""):
-        if not name or name.startswith("-") or any(char in name for char in "= \t"):
+        if not name or name.startswith("-") or any(char in name for char in "= 	"):
             raise OptionError("invalid option name: %r" % (name,))
         if short is not None and (len(short) != 1 or short in "-= "):
             raise OptionError("invalid short name: %r" % (short,))
@@ -105,15 +105,23 @@ class Parser:
                     text = args.pop(0)
                 self.store(values, option, text)
             elif arg.startswith("-") and len(arg) > 1:
-                if len(arg) > 2:
-                    raise OptionError("unknown option: %s" % arg)
-                option = self.find_short(arg[1])
-                if not option.value:
-                    self.store(values, option, True)
-                    continue
-                if not args:
-                    raise OptionError("option -%s needs a value" % option.short)
-                self.store(values, option, args.pop(0))
+                letters = arg[1:]
+                i = 0
+                while i < len(letters):
+                    letter = letters[i]
+                    option = self.find_short(letter)
+                    if not option.value:
+                        self.store(values, option, True)
+                        i += 1
+                        continue
+                    rest_of_cluster = letters[i + 1:]
+                    if rest_of_cluster:
+                        self.store(values, option, rest_of_cluster)
+                    else:
+                        if not args:
+                            raise OptionError("option -%s needs a value" % option.short)
+                        self.store(values, option, args.pop(0))
+                    break
             else:
                 rest.append(arg)
         return values, rest
@@ -128,4 +136,6 @@ class Parser:
             lines += ["", "options:"]
             for option in self.options:
                 lines.append(("  %-*s  %s" % (width, option.spelling(), option.help)).rstrip())
-        return "\n".join(lines) + "\n"
+        return "
+".join(lines) + "
+"
