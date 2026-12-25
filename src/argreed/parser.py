@@ -105,15 +105,25 @@ class Parser:
                     text = args.pop(0)
                 self.store(values, option, text)
             elif arg.startswith("-") and len(arg) > 1:
-                if len(arg) > 2:
-                    raise OptionError("unknown option: %s" % arg)
-                option = self.find_short(arg[1])
-                if not option.value:
-                    self.store(values, option, True)
-                    continue
-                if not args:
-                    raise OptionError("option -%s needs a value" % option.short)
-                self.store(values, option, args.pop(0))
+                # Read a single-dash argument letter by letter: a cluster of
+                # flags can end in a value option that takes the rest of the
+                # argument as its value, or the next argument when nothing
+                # remains. `-` alone is an ordinary argument, `--` ends the
+                # options, and long options are unchanged.
+                letters = arg[1:]
+                while letters:
+                    letter, letters = letters[0], letters[1:]
+                    option = self.find_short(letter)
+                    if not option.value:
+                        self.store(values, option, True)
+                        continue
+                    if letters:
+                        self.store(values, option, letters)
+                    elif args:
+                        self.store(values, option, args.pop(0))
+                    else:
+                        raise OptionError("option -%s needs a value" % option.short)
+                    break
             else:
                 rest.append(arg)
         return values, rest
