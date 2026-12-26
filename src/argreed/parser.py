@@ -7,9 +7,13 @@ import re
 class OptionError(Exception):
     """An option that cannot be defined, or a command line that cannot be read."""
 
+    def __init__(self, message, suggestion=None):
+        super().__init__(message)
+        self.suggestion = suggestion
+
 
 _TRUE = {"1", "true", "yes", "on"}
-_FALSE = {"0", "false", "no", "off", ""}
+_FALSE = {"0", "false", "no", "off"}
 
 
 def _parse_bool(raw):
@@ -19,6 +23,31 @@ def _parse_bool(raw):
     if lowered in _FALSE:
         return False
     raise ValueError(raw)
+
+
+def _distance(a, b):
+    previous = list(range(len(b) + 1))
+    for i, char_a in enumerate(a, 1):
+        current = [i]
+        for j, char_b in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1,
+                               previous[j - 1] + (char_a != char_b)))
+        previous = current
+    return previous[-1]
+
+
+def closest(name, names):
+    """The nearest name within two edits, or None when nothing is close."""
+    best = None
+    best_distance = None
+    for candidate in names:
+        distance = _distance(name, candidate)
+        if best_distance is None or distance < best_distance:
+            best = candidate
+            best_distance = distance
+    if best is not None and best_distance <= 2 and best_distance < len(best):
+        return best
+    return None
 
 
 class Option:
@@ -31,18 +60,18 @@ class Option:
             raise OptionError("invalid option name: %r" % (name,))
         if short is not None and (len(short) != 1 or short in "-= "):
             raise OptionError("invalid short name: %r" % (short,))
-        if multiple and not value:
-            raise OptionError("multiple needs a value option: --%s" % name)
+        if multiple and default is not None:
+            raise OptionError("multiple options take no default: --%s" % name)
         if negatable and value:
             raise OptionError("negatable requires a flag: --%s" % name)
         if type is not None:
             if not value:
-                raise OptionError("type needs a value option: --%s" % name)
+                raise OptionError("type requires a value option: --%s" % name)
             if not callable(type):
                 raise OptionError("invalid type for --%s: %r" % (name, type))
         if choices is not None:
             if not value:
-                raise OptionError("choices needs a value option: --%s" % name)
+                raise OptionError("choices requires a value option: --%s" % name)
             if isinstance(choices, (str, bytes)):
                 raise OptionError("invalid choices for --%s: %r" % (name, choices))
             choices = tuple(choices)
@@ -55,7 +84,7 @@ class Option:
         self.short = short
         self.value = value
         if multiple:
-            self.default = list(default) if default is not None else []
+            self.default = [] if value else 0
         else:
             self.default = default if value else bool(default)
         self.help = help
@@ -70,14 +99,11 @@ class Option:
     def key(self):
         return self.name.replace("-", "_")
 
-    def metavar(self):
-        if self.choices is not None:
-            text = "{" + ",".join(str(choice) for choice in self.choices) + "}"
-        else:
-            text = self.name.upper().replace("-", "_")
-        if self.multiple:
-            text += "..."
-        return text
+    def forms(self):
+        names = [self.name]
+        if self.negatable:
+            names.append("no-" + self.name)
+        return names
 
     def spelling(self):
         if self.negatable:
@@ -87,48 +113,46 @@ class Option:
         if self.short:
             text = "-%s, %s" % (self.short, text)
         if self.value:
-            text += " " + self.metavar()
+            if self.choices is not None:
+                metavar = "{" + ",".join(str(c) for c in self.choices) + "}"
+            else:
+                metavar = self.name.upper().replace("-", "_")
+            text += " " + metavar
+        if self.multiple:
+            text += " ..."
         return text
 
-    def convert(self, raw, label=None):
-        label = label or ("--" + self.name)
+    def convert(self, raw, env=None):
         result = raw
         if self.type is not None:
             try:
-                if self.type is bool:
-                    result = _parse_bool(raw)
-                else:
-                    result = self.type(raw)
+                result = self.type(raw)
             except OptionError:
                 raise
             except Exception:
-                type_name = getattr(self.type, "__name__", str(self.type))
+                if env is not None:
+                    raise OptionError(
+                        "environment variable %s: invalid value %r" % (env, raw))
                 raise OptionError(
-                    "invalid value for %s: %r (expected %s)" % (label, raw, type_name))
+                    "option --%s: invalid value %r" % (self.name, raw))
         if self.choices is not None and result not in self.choices:
+            if env is not None:
+                raise OptionError(
+                    "environment variable %s: invalid value %r" % (env, raw))
             raise OptionError(
-                "invalid value for %s: %r (choose from %s)"
-                % (label, raw, ", ".join(str(choice) for choice in self.choices)))
+                "option --%s: invalid choice %r (choose from %s)"
+                % (self.name, raw, ", ".join(str(c) for c in self.choices)))
         return result
-
-
-def _distance(a, b):
-    previous = list(range(len(b) + 1))
-    for i, char_a in enumerate(a, 1):
-        current = [i]
-        for j, char_b in enumerate(b, 1):
-            current.append(min(previous[j] + 1, current[j - 1] + 1,
-                               previous[j - 1] + (char_a != char_b)))
-        previous = current
-    return previous[-1]
 
 
 class Parser:
     """A set of options, and the code that reads a command line against them."""
 
-    def __init__(self, prog, description=""):
+    def __init__(self, prog, description="", abbrev=True, environ=None):
         self.prog = prog
         self.description = description
+        self.abbrev = abbrev
+        self.environ = os.environ if environ is None else environ
         self.options = []
 
     def add_option(self, name, short=None, **settings):
@@ -138,6 +162,8 @@ class Parser:
                 raise OptionError("duplicate option: --%s" % option.name)
             if option.short and other.short == option.short:
                 raise OptionError("duplicate option: -%s" % option.short)
+            if set(other.forms()) & set(option.forms()):
+                raise OptionError("duplicate option: --%s" % option.name)
         self.options.append(option)
         return option
 
@@ -150,30 +176,24 @@ class Parser:
         return forms
 
     def find_long(self, name):
-        for form, option, negated in self._long_forms():
+        forms = self._long_forms()
+        for form, option, negated in forms:
             if form == name:
                 return option, negated
-        matches = [(form, option, negated)
-                   for form, option, negated in self._long_forms()
-                   if form.startswith(name)]
-        # One option reached through both its forms still counts once per form;
-        # distinct forms are what make a prefix ambiguous.
-        if len(matches) == 1:
-            return matches[0][1], matches[0][2]
-        if len(matches) > 1:
+        if self.abbrev and name:
+            matches = [(form, option, negated) for form, option, negated in forms
+                       if form.startswith(name)]
+            if len(matches) == 1:
+                return matches[0][1], matches[0][2]
+            if len(matches) > 1:
+                raise OptionError(
+                    "ambiguous option: --%s (could be %s)"
+                    % (name, ", ".join("--" + form for form, _, _ in matches)))
+        suggestion = closest(name, [form for form, _, _ in forms])
+        if suggestion is not None:
             raise OptionError(
-                "ambiguous option: --%s (could be %s)"
-                % (name, ", ".join("--" + form for form, _, _ in matches)))
-        best = None
-        best_distance = None
-        for form, option, negated in self._long_forms():
-            distance = _distance(name, form)
-            if best_distance is None or distance < best_distance:
-                best = form
-                best_distance = distance
-        if best is not None and best_distance <= 2:
-            raise OptionError(
-                "unknown option: --%s (did you mean --%s?)" % (name, best))
+                "unknown option: --%s (did you mean --%s?)" % (name, suggestion),
+                suggestion="--" + suggestion)
         raise OptionError("unknown option: --%s" % name)
 
     def find_short(self, char):
@@ -185,11 +205,23 @@ class Parser:
     def defaults(self):
         values = {}
         for option in self.options:
-            if option.multiple:
-                values[option.key] = list(option.default)
+            if option.multiple and option.value:
+                values[option.key] = []
             else:
                 values[option.key] = option.default
         return values
+
+    def _store(self, values, option, converted):
+        if option.multiple and option.value:
+            values[option.key].append(converted)
+        else:
+            values[option.key] = converted
+
+    def _flag(self, values, option, negated=False):
+        if option.multiple:
+            values[option.key] += -1 if negated else 1
+        else:
+            values[option.key] = not negated
 
     def parse(self, argv):
         values = self.defaults()
@@ -218,21 +250,16 @@ class Parser:
                     if given is not None:
                         raise OptionError(
                             "option --%s takes no value" % name)
-                    values[option.key] = not negated
+                    self._flag(values, option, negated)
                     continue
                 if given is None:
                     if index >= len(argv):
                         raise OptionError(
-                            "option --%s needs a value" % name)
+                            "option --%s needs a value" % option.name)
                     given = argv[index]
                     index += 1
-                converted = option.convert(given)
-                if option.multiple:
-                    values[option.key].append(converted)
-                else:
-                    values[option.key] = converted
+                self._store(values, option, option.convert(given))
                 continue
-            # Short options, possibly clustered: -abc, -ovalue, -o=value.
             cluster = arg[1:]
             position = 0
             while position < len(cluster):
@@ -240,7 +267,7 @@ class Parser:
                 option = self.find_short(char)
                 seen.add(option.key)
                 if not option.value:
-                    values[option.key] = True
+                    self._flag(values, option)
                     position += 1
                     continue
                 remainder = cluster[position + 1:]
@@ -253,27 +280,26 @@ class Parser:
                     index += 1
                 else:
                     raise OptionError("option -%s needs a value" % char)
-                converted = option.convert(given)
-                if option.multiple:
-                    values[option.key].append(converted)
-                else:
-                    values[option.key] = converted
+                self._store(values, option, option.convert(given))
                 position = len(cluster)
         for option in self.options:
             if option.key in seen:
                 continue
-            if option.env is not None and option.env in os.environ:
-                raw = os.environ[option.env]
-                label = ("--%s from environment variable %s"
-                         % (option.name, option.env))
+            raw = self.environ.get(option.env) if option.env else None
+            if raw:
                 if not option.value:
                     try:
-                        values[option.key] = _parse_bool(raw)
+                        parsed = _parse_bool(raw)
                     except ValueError:
                         raise OptionError(
-                            "invalid value for %s: %r" % (label, raw))
+                            "environment variable %s: invalid value %r"
+                            % (option.env, raw))
+                    if option.multiple:
+                        values[option.key] = 1 if parsed else 0
+                    else:
+                        values[option.key] = parsed
                 else:
-                    converted = option.convert(raw, label)
+                    converted = option.convert(raw, env=option.env)
                     if option.multiple:
                         values[option.key] = [converted]
                     else:
