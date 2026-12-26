@@ -249,7 +249,7 @@ class Parser:
                 if not option.value:
                     if given is not None:
                         raise OptionError(
-                            "option --%s takes no value" % name)
+                            "option --%s takes no value" % ("no-" + option.name if negated else option.name))
                     self._flag(values, option, negated)
                     continue
                 if given is None:
