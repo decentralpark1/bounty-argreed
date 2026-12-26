@@ -32,17 +32,17 @@ class Option:
         if short is not None and (len(short) != 1 or short in "-= "):
             raise OptionError("invalid short name: %r" % (short,))
         if multiple and not value:
-            raise OptionError("multiple requires a value option: --%s" % name)
+            raise OptionError("multiple needs a value option: --%s" % name)
         if negatable and value:
             raise OptionError("negatable requires a flag: --%s" % name)
         if type is not None:
             if not value:
-                raise OptionError("type requires a value option: --%s" % name)
+                raise OptionError("type needs a value option: --%s" % name)
             if not callable(type):
                 raise OptionError("invalid type for --%s: %r" % (name, type))
         if choices is not None:
             if not value:
-                raise OptionError("choices requires a value option: --%s" % name)
+                raise OptionError("choices needs a value option: --%s" % name)
             if isinstance(choices, (str, bytes)):
                 raise OptionError("invalid choices for --%s: %r" % (name, choices))
             choices = tuple(choices)
@@ -217,13 +217,13 @@ class Parser:
                 if not option.value:
                     if given is not None:
                         raise OptionError(
-                            "option --%s does not take a value" % name)
+                            "option --%s takes no value" % name)
                     values[option.key] = not negated
                     continue
                 if given is None:
                     if index >= len(argv):
                         raise OptionError(
-                            "option --%s requires a value" % name)
+                            "option --%s needs a value" % name)
                     given = argv[index]
                     index += 1
                 converted = option.convert(given)
@@ -252,7 +252,7 @@ class Parser:
                     given = argv[index]
                     index += 1
                 else:
-                    raise OptionError("option -%s requires a value" % char)
+                    raise OptionError("option -%s needs a value" % char)
                 converted = option.convert(given)
                 if option.multiple:
                     values[option.key].append(converted)
