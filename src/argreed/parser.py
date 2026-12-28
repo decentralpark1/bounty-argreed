@@ -1,8 +1,51 @@
 """Read command-line options: flags, options that take a value, and the arguments left over."""
 
 
+def edit_distance(one, two):
+    """The smallest number of single-character insertions, deletions and
+    substitutions that turn one string into the other."""
+    if len(one) < len(two):
+        one, two = two, one
+    previous = list(range(len(two) + 1))
+    for position, char in enumerate(one, 1):
+        current = [position]
+        for other_position, other_char in enumerate(two, 1):
+            current.append(min(
+                previous[other_position] + 1,
+                current[other_position - 1] + 1,
+                previous[other_position - 1] + (char != other_char),
+            ))
+        previous = current
+    return previous[-1]
+
+
+def closest(name, names):
+    """The entry of `names` with the smallest edit distance to `name`.
+
+    An entry is close when its distance is at most 2 and also less than the
+    length of `name`; of the entries that share the smallest distance, the
+    one that comes first in `names` is returned. None when no entry is close.
+    """
+    best = None
+    best_distance = None
+    for entry in names:
+        distance = edit_distance(name, entry)
+        if distance > 2 or distance >= len(name):
+            continue
+        if best is None or distance < best_distance:
+            best, best_distance = entry, distance
+    return best
+
+
 class OptionError(Exception):
     """An option that cannot be defined, or a command line that cannot be read."""
+
+    def __init__(self, message, suggestion=None):
+        super().__init__(message)
+        self.suggestion = suggestion
+
+    def __str__(self):
+        return self.args[0]
 
 
 class Option:
@@ -61,6 +104,9 @@ class Parser:
         for option in self.options:
             if option.name == name:
                 return option
+        guess = closest(name, [option.name for option in self.options])
+        if guess is not None:
+            raise OptionError("unknown option: --%s (did you mean --%s?)" % (name, guess), "--" + guess)
         raise OptionError("unknown option: --%s" % name)
 
     def find_short(self, letter):
